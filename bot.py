@@ -92,8 +92,8 @@ async def handler(event):
     if not TARGET_TAG or TARGET_TAG in message_text:
         logger.info(f"检测到新消息，准备推送...")
         
-        # 提取消息内容
-        push_content = f"【Telegram 推送】\n来源: {TARGET_CHANNEL}\n\n{message_text}"
+        # 提取消息内容，只转发纯文本
+        push_content = message_text
         
         # 发送到飞书群
         send_to_lark_group(push_content)
