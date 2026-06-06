@@ -1,0 +1,14 @@
+{
+  "rules": [
+    {
+      "chat": "@jin10light",
+      "tags": ["#独家观点"],
+      "senders": []
+    },
+    {
+      "chat": "天南地北的伙伴们",
+      "tags": [],
+      "senders": ["shufen46525", "flick_trade_bot"]
+    }
+  ]
+}

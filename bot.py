@@ -17,28 +17,34 @@ API_ID = int(os.getenv('TELEGRAM_API_ID', '0'))
 API_HASH = os.getenv('TELEGRAM_API_HASH', '')
 SESSION_NAME = 'tg_to_lark_session'
 
-# 监听的频道用户名
-TARGET_CHANNEL = os.getenv('TARGET_CHANNEL', '@Financial_Express')
-# 需要监听的关键词/标签 (留空则监听所有内容)
-TARGET_TAG = os.getenv('TARGET_TAG', '')
-
 # ================= 2. 飞书 (Lark) 配置 =================
 LARK_APP_ID = os.getenv('LARK_APP_ID', '')
 LARK_APP_SECRET = os.getenv('LARK_APP_SECRET', '')
-# 飞书群聊的 chat_id
 LARK_CHAT_ID = os.getenv('LARK_CHAT_ID', '')
 
+# ================= 3. 监听规则 =================
+if os.path.exists('config.json'):
+    with open('config.json', 'r', encoding='utf-8') as f:
+        RULES = json.load(f).get('rules', [])
+else:
+    # 兼容单频道逻辑
+    TARGET_CHANNEL = os.getenv('TARGET_CHANNEL', '@jin10light')
+    TARGET_TAG = os.getenv('TARGET_TAG', '')
+    RULES = [
+        {
+            "chat": TARGET_CHANNEL,
+            "tags": [TARGET_TAG] if TARGET_TAG else [],
+            "senders": []
+        }
+    ]
+
+# 提取所有的聊天对象 (去重)
+LISTEN_CHATS = list(set([rule['chat'] for rule in RULES]))
+
 def get_lark_tenant_access_token():
-    """获取飞书的 tenant_access_token"""
     url = "https://open.feishu.cn/open-apis/auth/v3/tenant_access_token/internal"
-    headers = {
-        "Content-Type": "application/json; charset=utf-8"
-    }
-    payload = {
-        "app_id": LARK_APP_ID,
-        "app_secret": LARK_APP_SECRET
-    }
-    
+    headers = {"Content-Type": "application/json; charset=utf-8"}
+    payload = {"app_id": LARK_APP_ID, "app_secret": LARK_APP_SECRET}
     try:
         response = requests.post(url, headers=headers, json=payload)
         response.raise_for_status()
@@ -53,10 +59,8 @@ def get_lark_tenant_access_token():
         return None
 
 def send_to_lark_group(text_content):
-    """发送消息到飞书群聊"""
     token = get_lark_tenant_access_token()
     if not token:
-        logger.error("无法获取飞书Token，消息发送取消。")
         return
 
     url = "https://open.feishu.cn/open-apis/im/v1/messages?receive_id_type=chat_id"
@@ -64,14 +68,11 @@ def send_to_lark_group(text_content):
         "Authorization": f"Bearer {token}",
         "Content-Type": "application/json; charset=utf-8"
     }
-    
-    # 构造飞书文本消息体
     payload = {
         "receive_id": LARK_CHAT_ID,
         "msg_type": "text",
         "content": json.dumps({"text": text_content}, ensure_ascii=False)
     }
-    
     try:
         response = requests.post(url, headers=headers, json=payload)
         response.raise_for_status()
@@ -83,28 +84,67 @@ def send_to_lark_group(text_content):
     except Exception as e:
         logger.error(f"推送飞书消息异常: {e}")
 
-# 初始化 Telethon 客户端
 client = TelegramClient(SESSION_NAME, API_ID, API_HASH)
 
-@client.on(events.NewMessage(chats=TARGET_CHANNEL))
+@client.on(events.NewMessage(chats=LISTEN_CHATS))
 async def handler(event):
     message_text = event.message.message or ""
-    if not TARGET_TAG or TARGET_TAG in message_text:
-        logger.info(f"检测到新消息，准备推送...")
-        
-        # 提取消息内容，只转发纯文本
-        push_content = message_text
-        
-        # 发送到飞书群
-        send_to_lark_group(push_content)
+    
+    # 获取对话和发送者信息
+    chat = await event.get_chat()
+    sender = await event.get_sender()
+    
+    chat_username = getattr(chat, 'username', None)
+    chat_title = getattr(chat, 'title', None)
+    
+    sender_username = getattr(sender, 'username', None)
+    
+    matched = False
+    for rule in RULES:
+        r_chat = rule.get('chat')
+        # 判断聊天来源是否匹配
+        chat_matched = False
+        if chat_username and (r_chat == chat_username or r_chat == f"@{chat_username}"):
+            chat_matched = True
+        elif chat_title and r_chat == chat_title:
+            chat_matched = True
+            
+        if not chat_matched:
+            continue
+            
+        # 判断 tags
+        r_tags = rule.get('tags', [])
+        tag_matched = True
+        if r_tags:
+            tag_matched = any(tag in message_text for tag in r_tags)
+            
+        # 判断 senders
+        r_senders = rule.get('senders', [])
+        sender_matched = True
+        if r_senders:
+            sender_matched = False
+            if sender_username:
+                s_usernames = [s.replace('@', '').lower() for s in r_senders]
+                if sender_username.lower() in s_usernames:
+                    sender_matched = True
+                    
+        if tag_matched and sender_matched:
+            matched = True
+            break
+            
+    if matched:
+        logger.info("检测到符合规则的新消息，准备推送...")
+        send_to_lark_group(message_text)
 
 async def main():
     logger.info("正在启动 Telegram 监听客户端...")
-    # 这一步会提示你输入手机号和验证码来进行登录验证
     await client.start()
-    logger.info(f"成功连接！正在监听 {TARGET_CHANNEL} 的消息...")
     
-    # 保持运行直到断开连接
+    # 缓存所有对话实体，这样就能通过群名(title)来监听没有 username 的私有群
+    logger.info("正在缓存对话列表(Dialogs)以便支持群组名称监听...")
+    await client.get_dialogs()
+    
+    logger.info(f"成功连接！正在监听以下来源: {LISTEN_CHATS}")
     await client.run_until_disconnected()
 
 if __name__ == '__main__':
