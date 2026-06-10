@@ -2,13 +2,20 @@
   "rules": [
     {
       "chat": "@jin10light",
-      "tags": ["#独家观点"],
+      "tags": ["#独家观点", "分析：", "整理：", "观点：", "Serenity"],
       "senders": []
     },
     {
-      "chat": "天南地北的伙伴们",
+      "chat": -1002504775610,
       "tags": [],
-      "senders": ["shufen46525", "flick_trade_bot"]
+      "senders": ["shufen46525"]
+    },
+    {
+      "chat": -1002504775610,
+      "tags": [],
+      "senders": ["flick_trade_bot"],
+      "active_window_only": true,
+      "window_seconds": 120
     }
   ]
 }

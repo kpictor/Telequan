@@ -1,38 +1,82 @@
-# Telequan (Telegram to Lark Forwarder)
+# Telequan (Telegram & Lark 双向消息机器人)
 
-A simple Python script to listen to specific Telegram channels, filter messages by tags, and forward them to a Lark (Feishu) group chat.
+这个项目是一个能够实现 **Telegram 与 飞书 (Lark) 之间双向消息同步**的自动化机器人程序。
 
-## Prerequisites
+它非常适合用于将海外的信息流（例如 Telegram 金十频道）同步到国内（飞书），或者在飞书中远程控制 Telegram 群聊里的交易机器人。
 
-1. Python 3.8+
-2. A Telegram account and [API ID / API Hash](https://my.telegram.org/)
-3. A Feishu (Lark) custom App with `im:chat:readonly` and `im:message:send_as_bot` permissions.
+---
 
-## Installation
+## 🚀 核心功能与运行机制
 
-1. Clone the repository
-2. Install dependencies:
-   ```bash
-   python3 -m venv venv
-   source venv/bin/activate
-   pip install -r requirements.txt
-   ```
-3. Copy `.env.example` to `.env` and fill in your credentials.
-   ```bash
-   cp .env.example .env
-   ```
+整个项目的核心是由 `bot.py` 驱动的双线程架构：
 
-## Getting Lark Chat ID
+### 1. Telegram ➡️ 飞书 (信息捕获与推送)
+- **原理**：基于 `Telethon` 框架，使用你的真实账号凭证（`tg_to_lark_session.session`），在本地构建一个“虚拟分身”，实时监听你配置的群组和频道的动静。
+- **配置驱动**：机器人监控哪些频道、抓取什么关键词、谁发的消息，**全部由根目录的 `config.json` 决定**。修改 `config.json` 即可随意增加新的监听源，不需要修改代码。
+- **高阶过滤功能**：
+  - 支持 **标签匹配**（例如只转发包含 `Serenity` 关键词的消息）。
+  - 支持 **发件人匹配**（例如只监听群里某个特定用户 `shufen46525` 发的消息）。
 
-If you don't know the `chat_id` of the Lark group, invite your bot to the group and run:
-```bash
-python get_chat_id.py
+### 2. 飞书 ➡️ Telegram (远程遥控)
+- **原理**：基于 `lark-oapi` 框架，在后台开启了一个直连飞书服务器的 `WebSocket` 长连接，实时等待指令。
+- **双向操控**：当你在指定的飞书群聊里 `@机器人` 发送指令时，它会瞬间把你的文字带入到 Telegram 指定的群聊（支持精确到特定的 Topic 话题区），并自动在末尾追加特定机器人的召唤符（如 `@Flick_Trade_Bot`），实现国内一键遥控海外交易机器人。
+
+### 3. 限时静默 / 防刷屏机制（2分钟监控窗口）
+如果你的群聊里既有真人的发言，也有大量无用的交易机器人自动回执，你可以利用这个机制防刷屏：
+- 当你在飞书中 `@机器人` 发送指令的瞬间，系统会在内存中开启一个 **120秒的秒表**。
+- 在 `config.json` 中配置了 `"active_window_only": true` 的特定用户（如交易机器人），**只有在这个 120 秒的激活窗口内，它的回复才会被推送到飞书**。
+- 超过 120 秒后，该机器人的任何自动推送都会被静默丢弃，还你一个干净的飞书群聊。
+
+---
+
+## 🛠️ 后续修改指南（无需懂代码）
+
+### 核心配置文件 `config.json`
+
+所有的监听规则都在这个 JSON 文件里。它的结构非常直观：
+
+```json
+{
+  "rules": [
+    {
+      "chat": -1002504775610,           // 目标群组或频道的 ID (支持 @用户名 或 数字 ID)
+      "tags": ["Serenity"],             // 标签过滤（只有包含该关键词才推送，留空则全量推送）
+      "senders": ["shufen46525"]        // 发件人过滤（只有这些用户发的消息才推送，留空则所有人）
+    },
+    {
+      "chat": -1002504775610,
+      "tags": [],
+      "senders": ["flick_trade_bot"],
+      "active_window_only": true,       // 开启限时静默机制
+      "window_seconds": 120             // 静默窗口为 120 秒
+    }
+  ]
+}
 ```
 
-## Running the Bot
+### 工具脚本 `utils/get_chat_id.py`
+如果你不知道目标 Telegram 群聊或频道的 ID，可以运行 `python utils/get_chat_id.py`，它会帮你列出你目前加入的所有群聊的精确 ID。
 
-Run the main bot script:
+---
+
+## ☁️ 极速推送与部署 (VPS)
+
+机器人目前部署在 7x24 小时运行的 Ubuntu VPS (155.248.185.197) 的 `tmux` 会话中。
+
+为了让你在本地修改代码或配置后能**一秒生效**，我们编写了一个健壮的自动化脚本 `update_and_restart.sh`。
+
+### 如何部署你的修改？
+一旦你在本地 Mac 上改完了 `bot.py` 或 `config.json`，你**不需要**再手动连服务器重启。
+
+只需要在本地终端执行：
 ```bash
-python bot.py
+./update_and_restart.sh
 ```
-On the first run, it will prompt you for your Telegram phone number and the OTP code. Subsequently, it will use the generated `.session` file to authenticate automatically.
+
+**这个脚本会自动帮你完成以下事情：**
+1. 建立 SSH 连接，把本地最新版的代码和配置 SCP 传输到 VPS。
+2. 登录 VPS 检查机器人是否在运行。
+3. 利用 `pkill` 安全地杀掉旧进程，而不破坏外层守护循环（Daemon Loop）。
+4. 守护循环自动拉起加载了最新代码的全新 Python 进程。
+
+**注意事项**：确保你的项目根目录下有 `vps_key.pem` 密钥文件，否则自动化脚本无法免密登录服务器。（该文件已被 `.gitignore` 保护，不会被泄露到 Git）。
